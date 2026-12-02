@@ -1,0 +1,298 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["partialIndexes"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model app_users {
+  id                    BigInt              @id @default(autoincrement())
+  full_name             String              @db.VarChar(150)
+  email                 String              @unique @db.VarChar(180)
+  password_hash         String
+  active                Boolean             @default(true)
+  must_change_password  Boolean             @default(false)
+  failed_login_attempts Int                 @default(0)
+  locked_until          DateTime?           @db.Timestamptz(6)
+  last_login_at         DateTime?           @db.Timestamptz(6)
+  created_at            DateTime            @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime            @default(now()) @db.Timestamptz(6)
+  audit_logs            audit_logs[]
+  lesson_attendance     lesson_attendance[]
+  rfid_assignments      rfid_assignments[]
+  teachers              teachers?
+  user_roles            user_roles[]
+
+  @@index([active], map: "idx_users_active")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model audit_logs {
+  id            BigInt     @id @default(autoincrement())
+  table_name    String     @db.VarChar(100)
+  record_id     BigInt
+  action        String     @db.VarChar(10)
+  old_data      Json?
+  new_data      Json?
+  actor_user_id BigInt?
+  changed_at    DateTime   @default(now()) @db.Timestamptz(6)
+  app_users     app_users? @relation(fields: [actor_user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([changed_at], map: "idx_audit_date")
+  @@index([table_name, record_id], map: "idx_audit_record")
+}
+
+model class_subjects {
+  id         BigInt    @id @default(autoincrement())
+  class_id   BigInt
+  subject_id BigInt
+  teacher_id BigInt
+  active     Boolean   @default(true)
+  classes    classes   @relation(fields: [class_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  subjects   subjects  @relation(fields: [subject_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  teachers   teachers  @relation(fields: [teacher_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  lessons    lessons[]
+
+  @@unique([class_id, subject_id, teacher_id])
+  @@unique([id, class_id])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model classes {
+  id             BigInt           @id @default(autoincrement())
+  school_year_id BigInt
+  name           String           @db.VarChar(100)
+  grade          String?          @db.VarChar(50)
+  shift          String           @default("INTEGRAL") @db.VarChar(20)
+  active         Boolean          @default(true)
+  class_subjects class_subjects[]
+  school_years   school_years     @relation(fields: [school_year_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  enrollments    enrollments[]
+  lessons        lessons[]
+
+  @@unique([id, school_year_id])
+  @@unique([school_year_id, name])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model devices {
+  id              BigInt          @id @default(autoincrement())
+  name            String          @db.VarChar(100)
+  device_type     String          @db.VarChar(20)
+  location        String?         @db.VarChar(150)
+  credential_hash String          @unique
+  status          String          @default("ACTIVE") @db.VarChar(20)
+  last_seen_at    DateTime?       @db.Timestamptz(6)
+  created_at      DateTime        @default(now()) @db.Timestamptz(6)
+  rfid_readings   rfid_readings[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model enrollments {
+  id                BigInt              @id @default(autoincrement())
+  student_id        BigInt
+  class_id          BigInt
+  school_year_id    BigInt
+  enrollment_date   DateTime            @default(dbgenerated("CURRENT_DATE")) @db.Date
+  end_date          DateTime?           @db.Date
+  status            String              @default("ACTIVE") @db.VarChar(20)
+  created_at        DateTime            @default(now()) @db.Timestamptz(6)
+  classes           classes             @relation(fields: [class_id, school_year_id], references: [id, school_year_id], onDelete: NoAction, onUpdate: NoAction)
+  school_years      school_years        @relation(fields: [school_year_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  students          students            @relation(fields: [student_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  lesson_attendance lesson_attendance[]
+  school_attendance school_attendance[]
+
+  @@unique([id, class_id])
+  @@unique([student_id, class_id])
+  @@unique([student_id, school_year_id], map: "uq_active_enrollment_year", where: raw("((status)::text = 'ACTIVE'::text)"))
+  @@index([class_id], map: "idx_enrollments_class")
+  @@index([student_id], map: "idx_enrollments_student")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model lesson_attendance {
+  id                BigInt      @id @default(autoincrement())
+  enrollment_id     BigInt
+  class_id          BigInt
+  lesson_id         BigInt
+  status            String      @db.VarChar(20)
+  recorded_at       DateTime?   @db.Timestamptz(6)
+  observation       String?
+  changed_by        BigInt?
+  correction_reason String?
+  created_at        DateTime    @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime    @default(now()) @db.Timestamptz(6)
+  app_users         app_users?  @relation(fields: [changed_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  enrollments       enrollments @relation(fields: [enrollment_id, class_id], references: [id, class_id], onDelete: NoAction, onUpdate: NoAction)
+  lessons           lessons     @relation(fields: [lesson_id, class_id], references: [id, class_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([enrollment_id, lesson_id])
+  @@index([enrollment_id], map: "idx_attendance_enrollment")
+  @@index([lesson_id], map: "idx_attendance_lesson")
+  @@index([status], map: "idx_attendance_status")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model lessons {
+  id                BigInt              @id @default(autoincrement())
+  class_subject_id  BigInt
+  class_id          BigInt
+  lesson_date       DateTime            @db.Date
+  start_time        DateTime            @db.Time(6)
+  end_time          DateTime            @db.Time(6)
+  status            String              @default("SCHEDULED") @db.VarChar(20)
+  description       String?
+  created_at        DateTime            @default(now()) @db.Timestamptz(6)
+  lesson_attendance lesson_attendance[]
+  classes           classes             @relation(fields: [class_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  class_subjects    class_subjects      @relation(fields: [class_subject_id, class_id], references: [id, class_id], onDelete: NoAction, onUpdate: NoAction)
+  rfid_readings     rfid_readings[]
+
+  @@unique([id, class_id])
+  @@index([lesson_date, class_id], map: "idx_lessons_date_class")
+  @@index([class_subject_id], map: "idx_lessons_subject")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model rfid_assignments {
+  id          BigInt     @id @default(autoincrement())
+  card_id     BigInt     @unique(map: "uq_active_card_assignment", where: raw("(ended_at IS NULL)"))
+  student_id  BigInt     @unique(map: "uq_active_student_card", where: raw("(ended_at IS NULL)"))
+  assigned_at DateTime   @default(now()) @db.Timestamptz(6)
+  ended_at    DateTime?  @db.Timestamptz(6)
+  assigned_by BigInt?
+  reason      String?
+  app_users   app_users? @relation(fields: [assigned_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  rfid_cards  rfid_cards @relation(fields: [card_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  students    students   @relation(fields: [student_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model rfid_cards {
+  id               BigInt            @id @default(autoincrement())
+  uid              String            @unique @db.VarChar(50)
+  status           String            @default("ACTIVE") @db.VarChar(20)
+  created_at       DateTime          @default(now()) @db.Timestamptz(6)
+  rfid_assignments rfid_assignments?
+  rfid_readings    rfid_readings[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model rfid_readings {
+  id         BigInt      @id @default(autoincrement())
+  uid        String      @db.VarChar(50)
+  card_id    BigInt?
+  student_id BigInt?
+  device_id  BigInt?
+  lesson_id  BigInt?
+  result     String      @db.VarChar(30)
+  read_at    DateTime    @default(now()) @db.Timestamptz(6)
+  rfid_cards rfid_cards? @relation(fields: [card_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  devices    devices?    @relation(fields: [device_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  lessons    lessons?    @relation(fields: [lesson_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  students   students?   @relation(fields: [student_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([read_at], map: "idx_rfid_readings_date")
+  @@index([uid], map: "idx_rfid_readings_uid")
+}
+
+model roles {
+  id          Int          @id @default(autoincrement()) @db.SmallInt
+  name        String       @unique @db.VarChar(40)
+  description String?
+  user_roles  user_roles[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model school_attendance {
+  id              BigInt      @id @default(autoincrement())
+  enrollment_id   BigInt
+  attendance_date DateTime    @db.Date
+  check_in        DateTime?   @db.Timestamptz(6)
+  check_out       DateTime?   @db.Timestamptz(6)
+  status          String      @default("PENDING") @db.VarChar(20)
+  created_at      DateTime    @default(now()) @db.Timestamptz(6)
+  enrollments     enrollments @relation(fields: [enrollment_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([enrollment_id, attendance_date])
+  @@index([attendance_date], map: "idx_school_attendance_date")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model school_settings {
+  id                     Int      @id @default(1) @db.SmallInt
+  school_name            String   @db.VarChar(180)
+  timezone               String   @default("America/Fortaleza") @db.VarChar(60)
+  school_period          String   @default("INTEGRAL") @db.VarChar(20)
+  entry_time             DateTime @default(dbgenerated("'07:20:00'::time without time zone")) @db.Time(6)
+  exit_time              DateTime @default(dbgenerated("'17:00:00'::time without time zone")) @db.Time(6)
+  late_tolerance_minutes Int      @default(0) @db.SmallInt
+  created_at             DateTime @default(now()) @db.Timestamptz(6)
+  updated_at             DateTime @default(now()) @db.Timestamptz(6)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model school_years {
+  id          BigInt        @id @default(autoincrement())
+  year_number Int           @unique
+  start_date  DateTime      @db.Date
+  end_date    DateTime      @db.Date
+  active      Boolean       @default(true)
+  classes     classes[]
+  enrollments enrollments[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model students {
+  id                  BigInt            @id @default(autoincrement())
+  registration_number String            @unique @db.VarChar(40)
+  full_name           String            @db.VarChar(150)
+  birth_date          DateTime?         @db.Date
+  email               String?           @db.VarChar(180)
+  guardian_name       String?           @db.VarChar(150)
+  guardian_phone      String?           @db.VarChar(25)
+  active              Boolean           @default(true)
+  created_at          DateTime          @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime          @default(now()) @db.Timestamptz(6)
+  enrollments         enrollments[]
+  rfid_assignments    rfid_assignments?
+  rfid_readings       rfid_readings[]
+
+  @@index([active], map: "idx_students_active")
+  @@index([full_name], map: "idx_students_name")
+}
+
+model subjects {
+  id             BigInt           @id @default(autoincrement())
+  name           String           @unique @db.VarChar(120)
+  description    String?
+  active         Boolean          @default(true)
+  class_subjects class_subjects[]
+}
+
+model teachers {
+  id                  BigInt           @id @default(autoincrement())
+  user_id             BigInt?          @unique
+  registration_number String           @unique @db.VarChar(40)
+  full_name           String           @db.VarChar(150)
+  active              Boolean          @default(true)
+  created_at          DateTime         @default(now()) @db.Timestamptz(6)
+  class_subjects      class_subjects[]
+  app_users           app_users?       @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([full_name], map: "idx_teachers_name")
+}
+
+model user_roles {
+  user_id     BigInt
+  role_id     Int       @db.SmallInt
+  assigned_at DateTime  @default(now()) @db.Timestamptz(6)
+  roles       roles     @relation(fields: [role_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  app_users   app_users @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([user_id, role_id])
+}
